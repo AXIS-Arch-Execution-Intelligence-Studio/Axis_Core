@@ -1,0 +1,30 @@
+# Secrets: never commit. Copy .env.example to .env locally.
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.coverage
+htmlcov/
+
+# Supabase CLI local state (project ref, CLI version cache)
+supabase/.temp/
+supabase/.branches/
+
+# Notes for AI coding agents (CLAUDE.md, AGENTS.md, schema notes): local only
+axis-agent-context/
+
+# Logs / editor / OS
+*.log
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store

@@ -1,0 +1,18 @@
+# Claude Code session transcripts
+*.jsonl
+
+# Agent context notes and secrets, wherever they sit
+axis-agent-context/
+.env
+.env.*
+!.env.example
+
+# Dependencies / build output / caches
+node_modules/
+.venv/
+__pycache__/
+.pytest_cache/
+dist/
+.DS_Store
+AXIS_SupaInfo.txt
+Axis_Frontend-main/
