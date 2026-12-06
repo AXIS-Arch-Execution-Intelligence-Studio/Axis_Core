@@ -1,6 +1,27 @@
 """All settings come from environment variables (see .env.example)."""
 import os
 from functools import lru_cache
+from pathlib import Path
+
+ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
+
+
+def load_env_file(path: Path = ENV_FILE) -> None:
+    """Copy KEY=VALUE lines from .env into os.environ. Real environment variables win; AXIS_NO_DOTENV=1 skips it (tests)."""
+    if os.environ.get("AXIS_NO_DOTENV") or not path.is_file():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, val = line.partition("=")
+        val = val.split("  #")[0].strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in "\"'":
+            val = val[1:-1]
+        os.environ.setdefault(key.strip(), val)
+
+
+load_env_file()
 
 
 def _env(name: str, default: str = "") -> str:

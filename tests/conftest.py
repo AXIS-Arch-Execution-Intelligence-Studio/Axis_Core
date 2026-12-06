@@ -1,5 +1,7 @@
 import base64
 import os
+
+os.environ.setdefault("AXIS_NO_DOTENV", "1")  # tests must never read the developer's real .env
 import pathlib
 import socket
 import threading

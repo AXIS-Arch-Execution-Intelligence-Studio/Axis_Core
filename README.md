@@ -9,7 +9,7 @@ The React app is kept in `Axis_Frontend-main/` (git-ignored, not part of this re
 ```bash
 python3 -m venv .venv && source .venv/bin/activate   # if the folder was moved, delete .venv first (venvs hold absolute paths)
 pip install -r requirements.txt
-cp .env.example .env            # fill in the Supabase / Gemini / OAuth values
+cp .env.example .env            # fill in the Supabase / Gemini / OAuth values (the app reads it automatically; real env vars override it)
 ```
 
 1. Supabase dashboard: enable the `vector` extension. Optionally turn off "Allow new users to sign up" (see *Accounts*).
@@ -51,14 +51,28 @@ curl -X POST localhost:8000/rag/check   -H "Authorization: Bearer $AXIS_KEY" -H 
 
 `/rag/check` returns `allow` or `confirm` (plus a yes/no `question`); the agent reports the answer to `/rag/decision`.
 
+## MCP prototype
+
+`POST /mcp` is a stand-in for the future FastMCP server (JSON-RPC 2.0 over HTTP: `initialize`, `ping`, `tools/list`, `tools/call`).
+It has three tools, `axis_get_context`, `axis_check_request` and `axis_record_decision`, and uses the same `Authorization: Bearer axis_live_...` key.
+
+```bash
+curl -X POST localhost:8000/mcp -H "Authorization: Bearer $AXIS_KEY" -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"axis_check_request","arguments":{"request":"store passwords in plain text"}}}'
+```
+
+The tool logic lives in `app/services/agent_tools.py` and is shared with `/rag/*`. To swap in FastMCP, register those three functions as its
+tools and delete `app/routers/mcp.py`. The frontend's Developer Access snippets still show `http://localhost:8443/mcp`; use `http://localhost:8000/mcp` for the prototype.
+
 ## Status
 
 - Done: everything above, rule extraction from documents and Slack/GitHub evidence, supersession, drift, audit log.
-- Not built yet: the FastMCP server described in the project plan. Today agents can only use the `/rag/*` HTTP endpoints
-  (the MCP snippets on the frontend's Developer Access page point to `http://localhost:8443/mcp`, which does not exist yet).
+- Not built yet: the real FastMCP server described in the project plan. Today agents use `/rag/*` or the `/mcp` prototype above.
 - Not covered by automated tests: real Gemini output, real Slack/GitHub OAuth, real Supabase Auth.
 
 ## Notes
+- Check your setup any time with `python scripts/check_env.py` inside the activated venv (prints no secrets).
+- Supabase free projects pause after about a week without activity; resume it from the dashboard if the app can't reach the database.
 - The database must be UTF-8 (Supabase is).
 - `GEMINI_MODEL` must be a model id that exists for your key: check Google AI Studio.
 - Use the Session pooler (5432) or Direct connection for `DATABASE_URL`.

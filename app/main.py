@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 
 from .config import get_settings
 from .db import close_pool, conn, init_pool
-from .routers import auth, docs, integrations, projects, rag, setup
+from .routers import auth, docs, integrations, mcp, projects, rag, setup
 
 
 @asynccontextmanager
@@ -44,5 +44,5 @@ def health():
     return {"ok": True}
 
 
-for r in (auth.router, projects.router, docs.router, integrations.router, rag.router, setup.router):
+for r in (auth.router, projects.router, docs.router, integrations.router, rag.router, mcp.router, setup.router):
     app.include_router(r)

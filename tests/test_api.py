@@ -348,6 +348,25 @@ def test_rag_context_check_decision(api):
     assert ok(api.call("GET", "/audit", S["zed"])) == []                                      # audit is per organization
 
 
+def test_mcp_prototype(api):
+    key = S["key"]
+
+    def rpc(method, params=None, i=1, k=key):
+        return api.call("POST", "/mcp", k, json={"jsonrpc": "2.0", "id": i, "method": method, **({"params": params} if params else {})})
+
+    assert rpc("initialize", {}).json()["result"]["serverInfo"]["name"] == "axis-prototype"
+    names = {t["name"] for t in rpc("tools/list").json()["result"]["tools"]}
+    assert names == {"axis_get_context", "axis_check_request", "axis_record_decision"}
+    r = rpc("tools/call", {"name": "axis_check_request", "arguments": {"request": "store the redis session data in MongoDB instead"}}).json()["result"]
+    assert r["structuredContent"]["decision"] == "confirm" and "Proceed anyway?" in r["structuredContent"]["question"]
+    bad = rpc("tools/call", {"name": "axis_record_decision", "arguments": {"constraint_ref": "NOPE-1", "request": "x", "approved": True}}).json()["result"]
+    assert bad["isError"] is True
+    assert rpc("tools/call", {"name": "nope", "arguments": {}}).json()["error"]["code"] == -32602
+    assert rpc("nope").json()["error"]["code"] == -32601
+    assert api.call("POST", "/mcp", key, json={"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code == 202
+    assert api.call("POST", "/mcp", None, json={"jsonrpc": "2.0", "id": 1, "method": "ping"}).status_code == 401
+
+
 def test_supersession_and_drift(api):
     pid, t = S["pid"], S["tok"]
     # a Slack message that replaces the Redis decision

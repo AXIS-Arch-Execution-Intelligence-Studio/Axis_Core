@@ -1,0 +1,17 @@
+name: keepalive
+# Supabase free projects pause after ~7 days without activity. A trivial query every 3 days prevents it.
+# Needs the repository secret DATABASE_URL (Settings > Secrets and variables > Actions).
+on:
+  schedule:
+    - cron: "17 6 */3 * *"
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Query the database
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          test -n "$DATABASE_URL" || { echo "Secret DATABASE_URL is not set"; exit 1; }
+          psql "$DATABASE_URL" -tAc "select 'alive'"

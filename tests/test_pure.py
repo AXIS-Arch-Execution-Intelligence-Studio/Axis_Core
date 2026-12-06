@@ -120,3 +120,19 @@ def test_conn_without_pool_is_a_clear_503():
         assert e.value.status_code == 503 and "DATABASE_URL" in e.value.detail
     finally:
         db._pool = saved
+
+
+def test_env_file_is_loaded_but_real_env_wins(tmp_path, monkeypatch):
+    from app.config import load_env_file
+
+    f = tmp_path / ".env"
+    f.write_text('# c\nAXIS_T_A=one  # note\nAXIS_T_B="two"\nAXIS_T_C=from-file\n\nbad line\n')
+    monkeypatch.delenv("AXIS_NO_DOTENV", raising=False)
+    monkeypatch.setenv("AXIS_T_C", "from-env")
+    monkeypatch.delenv("AXIS_T_A", raising=False)
+    monkeypatch.delenv("AXIS_T_B", raising=False)
+    load_env_file(f)
+    import os
+    assert (os.environ["AXIS_T_A"], os.environ["AXIS_T_B"], os.environ["AXIS_T_C"]) == ("one", "two", "from-env")
+    for k in ("AXIS_T_A", "AXIS_T_B"):
+        os.environ.pop(k, None)
