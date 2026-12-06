@@ -30,3 +30,9 @@ axis-agent-context/
 !.vscode/extensions.json
 .idea/
 .DS_Store
+
+
+#Frontend
+Axis_Frontend-main/
+# Frontend lives in its own folder; not part of this repo
+Axis_Frontend-main/
