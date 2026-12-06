@@ -10,7 +10,7 @@ npm run lint
 npm test        # normalizers + connectors against fake Slack/GitHub servers
 ```
 
-Runs on an in-browser mock backend by default (data in `localStorage`). To use the real Core backend (`../AXIS`), put `VITE_CORE_API_URL=http://localhost:8000` in `.env.local` and restart; Core then handles sign-in and Slack/GitHub OAuth. Demo login: **ash@acme.ai / axis-demo** (dev builds show a "Use demo account" button).
+Runs on an in-browser mock backend by default (data in `localStorage`). To use the real Core backend (the repo root, one folder up), put `VITE_CORE_API_URL=http://localhost:8000` in `.env.local` and restart; Core then handles sign-in and Slack/GitHub OAuth. Demo login: **ash@acme.ai / axis-demo** (dev builds show a "Use demo account" button).
 
 ## Env (all optional)
 | Variable | Effect |

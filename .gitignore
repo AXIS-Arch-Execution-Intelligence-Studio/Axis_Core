@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+AXIS_SupaInfo.txt
 
 # Python
 .venv/
@@ -15,12 +16,13 @@ __pycache__/
 .coverage
 htmlcov/
 
-# Supabase CLI local state (project ref, CLI version cache)
+# Supabase CLI local state
 supabase/.temp/
 supabase/.branches/
 
-# Notes for AI coding agents (CLAUDE.md, AGENTS.md, schema notes): local only
+# Local-only: AI agent notes and session transcripts
 axis-agent-context/
+*.jsonl
 
 # Logs / editor / OS
 *.log
@@ -28,7 +30,3 @@ axis-agent-context/
 !.vscode/extensions.json
 .idea/
 .DS_Store
-
-# Local-only secrets and agent session transcripts: never commit
-AXIS_SupaInfo.txt
-*.jsonl

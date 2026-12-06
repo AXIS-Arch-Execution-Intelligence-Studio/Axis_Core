@@ -2,12 +2,12 @@
 
 The Core back-end of A.X.I.S.: accounts, projects, canvases, rules, developer API keys, Slack/GitHub OAuth,
 document upload and the `/rag/*` endpoints used by developers' coding agents.
-The React app lives in `../Axis_Frontend-main` and talks only to this service.
+The React app lives in `Axis_Frontend-main/` and talks only to this service.
 
 ## Run it
 
 ```bash
-cd AXIS   # this folder
+cd Axis_Core   # the repo root
 python3 -m venv .venv && source .venv/bin/activate   # recreate the venv if the folder was moved
 pip install -r requirements.txt
 cp .env.example .env            # fill in the Supabase / Gemini / OAuth values
@@ -23,7 +23,7 @@ uvicorn app.main:app --reload --port 8000
 curl localhost:8000/health        # interactive API docs: http://localhost:8000/docs
 ```
 
-Then start the frontend with `VITE_CORE_API_URL=http://localhost:8000` (see `../Axis_Frontend-main/README.md`).
+Then start the frontend with `VITE_CORE_API_URL=http://localhost:8000` (see `Axis_Frontend-main/README.md`).
 
 ## Tests
 
