@@ -31,8 +31,5 @@ axis-agent-context/
 .idea/
 .DS_Store
 
-
-#Frontend
-Axis_Frontend-main/
 # Frontend lives in its own folder; not part of this repo
 Axis_Frontend-main/

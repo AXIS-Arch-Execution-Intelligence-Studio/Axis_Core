@@ -51,6 +51,23 @@ curl -X POST localhost:8000/rag/check   -H "Authorization: Bearer $AXIS_KEY" -H 
 
 `/rag/check` returns `allow` or `confirm` (plus a yes/no `question`); the agent reports the answer to `/rag/decision`.
 
+## Slack and GitHub sign-in (OAuth)
+
+Both need an OAuth app whose redirect URL points at this server, so `PUBLIC_BASE_URL` in `.env` must be an address the browser can reach.
+
+1. **Public address.** Slack needs `https`. In development use a tunnel: `ngrok config add-authtoken <token>` once, then `ngrok http 8000`
+   (a free ngrok account includes one fixed domain: `ngrok http --url=<your-domain> 8000`). Set `PUBLIC_BASE_URL=https://<address>` with no trailing slash.
+   GitHub also accepts `http://localhost:8000`.
+2. **Slack:** sign in at https://api.slack.com/apps (you need a Slack workspace), Create New App, From a manifest, with the user scopes
+   `channels:read, groups:read, channels:history, groups:history, users:read`. Copy the Client ID and Secret (Basic Information) into
+   `SLACK_CLIENT_ID` / `SLACK_CLIENT_SECRET`. Add `<PUBLIC_BASE_URL>/oauth/callback/slack` under OAuth & Permissions, Redirect URLs.
+3. **GitHub:** Settings, Developer settings, OAuth Apps, New. Callback URL `<PUBLIC_BASE_URL>/oauth/callback/github`. Copy the Client ID and a new
+   Client Secret into `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`.
+4. Restart the server and run `python scripts/check_env.py`. It prints the exact redirect URLs to register. Then use Connect Slack / Connect GitHub in the app.
+
+Keep the tunnel running while connecting (an "endpoint is offline" / ERR_NGROK_3200 page after approving means ngrok is not running).
+If the tunnel address changes, update `PUBLIC_BASE_URL`, the redirect URLs in the Slack/GitHub apps, and restart.
+
 ## MCP prototype
 
 `POST /mcp` is a stand-in for the future FastMCP server (JSON-RPC 2.0 over HTTP: `initialize`, `ping`, `tools/list`, `tools/call`).
@@ -63,6 +80,30 @@ curl -X POST localhost:8000/mcp -H "Authorization: Bearer $AXIS_KEY" -H 'content
 
 The tool logic lives in `app/services/agent_tools.py` and is shared with `/rag/*`. To swap in FastMCP, register those three functions as its
 tools and delete `app/routers/mcp.py`. The frontend's Developer Access snippets still show `http://localhost:8443/mcp`; use `http://localhost:8000/mcp` for the prototype.
+
+## Connect a coding agent (Claude Code)
+
+Goal: every prompt you type is checked by A.X.I.S. first; on a conflict the agent asks you yes/no and the answer is logged.
+
+1. In the app, open Developer Access and create an API key (`axis_live_...`, shown once).
+2. Give Claude Code the address and key (shell profile or the terminal you start it from):
+   ```bash
+   export AXIS_URL=http://localhost:8000      # or your ngrok https address
+   export AXIS_KEY=axis_live_...
+   ```
+3. Add the MCP server (tools: `axis_get_context`, `axis_check_request`, `axis_record_decision`):
+   ```bash
+   claude mcp add --transport http axis "$AXIS_URL/mcp" --header "Authorization: Bearer $AXIS_KEY"
+   ```
+4. Add the hook so every prompt is checked automatically, in `.claude/settings.json` (project) or `~/.claude/settings.json`:
+   ```json
+   { "hooks": { "UserPromptSubmit": [ { "hooks": [ { "type": "command",
+       "command": "python3 /absolute/path/to/Axis_Core/scripts/hooks/axis_claude_hook.py" } ] } ] } }
+   ```
+5. Try a prompt that breaks one of your rules. Claude should ask the yes/no question before doing anything. Check the audit view for the logged decision.
+
+The hook never blocks: if A.X.I.S. is slow or down (4 s limit), the prompt goes through. Other agents (Cursor, Antigravity) can use the MCP server
+(step 3 equivalent in their MCP settings); their prompt hooks are not built yet. The MCP endpoint is a prototype and has not been tried with a real MCP client yet.
 
 ## Status
 

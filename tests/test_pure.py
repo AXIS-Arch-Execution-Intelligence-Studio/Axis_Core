@@ -136,3 +136,21 @@ def test_env_file_is_loaded_but_real_env_wins(tmp_path, monkeypatch):
     assert (os.environ["AXIS_T_A"], os.environ["AXIS_T_B"], os.environ["AXIS_T_C"]) == ("one", "two", "from-env")
     for k in ("AXIS_T_A", "AXIS_T_B"):
         os.environ.pop(k, None)
+
+
+def test_claude_hook_asks_on_conflict_and_fails_open():
+    import importlib.util
+    import pathlib
+
+    spec = importlib.util.spec_from_file_location("hook", pathlib.Path(__file__).resolve().parents[1] / "scripts/hooks/axis_claude_hook.py")
+    hook = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook)
+    conflict = {"decision": "confirm", "reason": "It forbids mongodb.", "question": "Proceed anyway?",
+                "constraint": {"ref": "R-1", "title": "Use Redis", "body": "No MongoDB.", "severity": "high"}}
+    out = hook.build_output("use mongodb", lambda p, b: conflict)["hookSpecificOutput"]
+    assert out["hookEventName"] == "UserPromptSubmit" and "R-1" in out["additionalContext"] and "Proceed anyway?" in out["additionalContext"]
+    assert hook.build_output("hi", lambda p, b: {"decision": "allow", "constraint": None}) is None
+
+    def down(p, b):
+        raise OSError("offline")
+    assert hook.build_output("hi", down) is None

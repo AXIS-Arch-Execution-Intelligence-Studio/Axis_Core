@@ -43,6 +43,13 @@ def main() -> int:
             assert len(base64.b64decode(key, validate=True)) == 32
         except Exception:
             print("BAD TOKEN_VAULT_KEY: must be 32 random bytes, base64"); bad += 1
+    base = env.get("PUBLIC_BASE_URL", "")
+    if is_set(base):
+        if not re.fullmatch(r"https?://[A-Za-z0-9.-]+(:\d+)?", base):
+            print("BAD PUBLIC_BASE_URL: expected scheme://host[:port], no spaces, path or trailing slash"); bad += 1
+        else:
+            print(f"slack redirect URL to register: {base}/oauth/callback/slack" + ("" if base.startswith("https") else "   (Slack needs https)"))
+            print(f"github redirect URL to register: {base}/oauth/callback/github")
     url = env.get("SUPABASE_URL", "")
     if is_set(url):
         host = url.split("//")[-1]

@@ -367,6 +367,31 @@ def test_mcp_prototype(api):
     assert api.call("POST", "/mcp", None, json={"jsonrpc": "2.0", "id": 1, "method": "ping"}).status_code == 401
 
 
+def test_claude_hook_end_to_end(api):
+    """The real hook script, run as Claude Code runs it: prompt on stdin, JSON on stdout, against the running server."""
+    import json
+    import os
+    import pathlib
+    import subprocess
+    import sys
+
+    script = pathlib.Path(__file__).resolve().parents[1] / "scripts/hooks/axis_claude_hook.py"
+
+    def run(prompt, key=S["key"], url=api.base):
+        p = subprocess.run([sys.executable, str(script)], input=json.dumps({"prompt": prompt}), capture_output=True, text=True, timeout=30,
+                           env={**os.environ, "AXIS_URL": url, "AXIS_KEY": key})
+        assert p.returncode == 0, p.stderr
+        return json.loads(p.stdout) if p.stdout.strip() else None
+
+    bad = run("store the redis session data in MongoDB instead")
+    ctx = bad["hookSpecificOutput"]["additionalContext"]
+    assert "conflicts" in ctx or "conflict" in ctx.lower()
+    assert "Proceed anyway?" in ctx and "axis_record_decision" in ctx
+    assert run("add a redis session cache") is None                         # harmless prompt: silent
+    assert run("store sessions in mongodb", key="axis_live_wrong") is None  # bad key: fail open, never block
+    assert run("store sessions in mongodb", url="http://127.0.0.1:9") is None  # server down: fail open
+
+
 def test_supersession_and_drift(api):
     pid, t = S["pid"], S["tok"]
     # a Slack message that replaces the Redis decision
