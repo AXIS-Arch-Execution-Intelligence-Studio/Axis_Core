@@ -2,13 +2,12 @@
 
 The Core back-end of A.X.I.S.: accounts, projects, canvases, rules, developer API keys, Slack/GitHub OAuth,
 document upload and the `/rag/*` endpoints used by developers' coding agents.
-The React app lives in `Axis_Frontend-main/` and talks only to this service.
+The React app is kept in `Axis_Frontend-main/` (git-ignored, not part of this repo) and talks only to this service.
 
 ## Run it
 
 ```bash
-cd Axis_Core   # the repo root
-python3 -m venv .venv && source .venv/bin/activate   # recreate the venv if the folder was moved
+python3 -m venv .venv && source .venv/bin/activate   # if the folder was moved, delete .venv first (venvs hold absolute paths)
 pip install -r requirements.txt
 cp .env.example .env            # fill in the Supabase / Gemini / OAuth values
 ```
@@ -16,14 +15,14 @@ cp .env.example .env            # fill in the Supabase / Gemini / OAuth values
 1. Supabase dashboard: enable the `vector` extension. Optionally turn off "Allow new users to sign up" (see *Accounts*).
 2. Run `supabase/migrations/0001..0005` in order (SQL editor or `supabase db push`).
 3. In `.env`, URL-encode special characters in the `DATABASE_URL` password (`@` becomes `%40`).
-4. Generate `TOKEN_VAULT_KEY`: `python -c "import os,base64;print(base64.b64encode(os.urandom(32)).decode())"`.
+4. Generate `TOKEN_VAULT_KEY`: `python3 -c "import os,base64;print(base64.b64encode(os.urandom(32)).decode())"`.
 
 ```bash
 uvicorn app.main:app --reload --port 8000
 curl localhost:8000/health        # interactive API docs: http://localhost:8000/docs
 ```
 
-Then start the frontend with `VITE_CORE_API_URL=http://localhost:8000` (see `Axis_Frontend-main/README.md`).
+If you have the frontend, start it with `VITE_CORE_API_URL=http://localhost:8000` (see `Axis_Frontend-main/README.md`).
 
 ## Tests
 
@@ -32,7 +31,7 @@ No Supabase, Gemini or Slack account needed: the suite uses fake servers and a l
 
 ```bash
 docker run -d --name axis-test-pg -e POSTGRES_HOST_AUTH_METHOD=trust -p 5544:5432 pgvector/pgvector:pg16
-TEST_PG='postgresql://postgres@127.0.0.1:5544/{db}' EMBEDDER=hash python -m pytest tests
+TEST_PG='postgresql://postgres@127.0.0.1:5544/{db}' EMBEDDER=hash python3 -m pytest tests
 ```
 
 ## Accounts and API keys
