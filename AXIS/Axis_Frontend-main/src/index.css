@@ -1,0 +1,126 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --color-bg: #0a0f0d;
+  --color-surface: #101512;
+  --color-panel: #141a17;
+  --color-raised: #1a211e;
+  --color-line: #232c27;
+  --color-line-strong: #34413a;
+  --color-ink: #dfe4e0;
+  --color-muted: #86948a;
+  --color-faint: #5b685f;
+  --color-accent: #10b981;
+  --color-accent-strong: #34d399;
+  --color-accent-ink: #00261a;
+  --color-danger: #f0615d;
+  --color-warn: #e5a93c;
+  --color-info: #5aa7f0;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2a352f transparent;
+}
+
+::selection {
+  background: rgba(16, 185, 129, 0.35);
+}
+
+/* Ambient glow used behind the auth screens and dashboard header */
+.glow-bg {
+  background:
+    radial-gradient(60% 50% at 50% 0%, rgba(16, 185, 129, 0.1), transparent 70%),
+    radial-gradient(40% 40% at 100% 100%, rgba(16, 185, 129, 0.05), transparent 70%);
+}
+
+.dot-grid {
+  background-image: radial-gradient(rgba(134, 148, 138, 0.22) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+/* React Flow — dark theme overrides */
+.react-flow {
+  --xy-background-color: transparent;
+  --xy-edge-stroke-default: #10b981;
+  --xy-edge-stroke-width-default: 1.5;
+  --xy-handle-background-color-default: #10b981;
+  --xy-handle-border-color-default: #0a0f0d;
+  --xy-minimap-background-color-default: #0d1210;
+  --xy-minimap-mask-background-color-default: rgba(10, 15, 13, 0.7);
+  --xy-controls-button-background-color-default: #141a17;
+  --xy-controls-button-color-default: #dfe4e0;
+  --xy-controls-button-border-color-default: #232c27;
+}
+
+.react-flow__handle {
+  width: 8px;
+  height: 8px;
+  border-width: 2px;
+}
+
+.react-flow__edge.selected .react-flow__edge-path {
+  stroke: #34d399;
+  stroke-width: 2.5;
+}
+
+.react-flow__attribution {
+  display: none;
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-up {
+  animation: fade-up 0.25s ease-out both;
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.animate-pulse-dot {
+  animation: pulse-dot 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-up,
+  .animate-pulse-dot {
+    animation: none;
+  }
+}
