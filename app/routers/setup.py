@@ -12,7 +12,7 @@ import re
 import secrets
 from pathlib import Path
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from .. import db
@@ -161,5 +161,7 @@ def check(request: Request):
         with db.conn() as c:
             c.execute("select 1")
         return {"database": True}
+    except HTTPException:
+        raise
     except Exception as e:  # noqa: BLE001
         raise err(502, f"Could not connect to the database: {type(e).__name__}")

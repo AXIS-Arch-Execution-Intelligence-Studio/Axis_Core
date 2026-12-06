@@ -105,3 +105,18 @@ def test_oauth_result_page_is_escaped():
     page, nonce = result_page(False, "slack", "<script>alert(1)</script>", "http://localhost:5173")
     assert "<script>alert(1)</script>" not in page and "&lt;script&gt;" in page
     assert nonce in page and '"axis:oauth"' in page
+
+
+def test_conn_without_pool_is_a_clear_503():
+    import pytest
+    from fastapi import HTTPException
+
+    from app import db
+
+    saved, db._pool = db._pool, None
+    try:
+        with pytest.raises(HTTPException) as e, db.conn():
+            pass
+        assert e.value.status_code == 503 and "DATABASE_URL" in e.value.detail
+    finally:
+        db._pool = saved

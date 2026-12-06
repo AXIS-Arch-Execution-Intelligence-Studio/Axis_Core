@@ -8,6 +8,7 @@ from psycopg.types.json import Jsonb  # noqa: F401  (re-exported for routers)
 from psycopg_pool import ConnectionPool
 
 from .config import get_settings
+from .errors import err
 
 _pool: ConnectionPool | None = None
 
@@ -39,7 +40,8 @@ def close_pool() -> None:
 @contextmanager
 def conn() -> Iterator[psycopg.Connection]:
     """`with conn() as c:` -> commits on success, rolls back on error."""
-    assert _pool is not None, "pool not initialised"
+    if _pool is None:
+        raise err(503, "Database is not configured or not reachable. Check DATABASE_URL in .env (or use the /setup page).")
     with _pool.connection() as c:
         yield c
 

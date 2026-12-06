@@ -15,7 +15,7 @@ async def lifespan(_: FastAPI):
     try:
         init_pool()
     except Exception as e:  # unconfigured: stay up so the frontend setup screen can fill in .env
-        print(f"[axis] database not ready ({type(e).__name__}); open the frontend /setup page")
+        print(f"[axis] database not ready ({type(e).__name__}: {str(e)[:200]}); check DATABASE_URL in .env or open the frontend /setup page")
     yield
     close_pool()
 
