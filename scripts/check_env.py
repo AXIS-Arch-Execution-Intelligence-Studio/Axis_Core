@@ -13,7 +13,7 @@ import requests
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 REQUIRED = ["SUPABASE_URL", "SUPABASE_SECRET_KEY", "DATABASE_URL", "TOKEN_VAULT_KEY", "CORS_ORIGINS", "PUBLIC_BASE_URL"]
 OPTIONAL = ["SUPABASE_ANON_KEY", "GEMINI_API_KEY", "SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"]
-TABLES = ["organization", "app_user", "project", "knowledge_node", "api_key", "hitl_decision", "source"]
+TABLES = ["organization", "profile", "project", "knowledge_node", "api_key", "hitl_decision", "source", "check_log", "pr_check"]
 
 
 def load() -> dict:

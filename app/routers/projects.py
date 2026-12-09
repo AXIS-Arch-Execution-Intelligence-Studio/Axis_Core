@@ -43,7 +43,7 @@ def create_project(body: ProjectIn, user: dict = Depends(current_user)):
             raise err(409, "A project with this name already exists.")
         p = c.execute("insert into project (organization_id, name, description) values (%s,%s,%s) returning *",
                       (user["organization_id"], name, body.description.strip())).fetchone()
-        c.execute("insert into project_member (project_id, user_id, role) values (%s,%s,'owner')", (p["id"], user["id"]))
+        c.execute("insert into project_member (project_id, profile_id, role) values (%s,%s,'owner')", (p["id"], user["id"]))
     return _project(p)
 
 
@@ -78,10 +78,11 @@ def _latest(c, pid, kind):
 def get_structural(project: dict = Depends(require_project)):
     with conn() as c:
         cur = _latest(c, project["id"], "structural")
-        hist = c.execute("select version, created_at, summary from canvas_version where project_id=%s and kind='structural' order by version desc",
+        hist = c.execute("select version, created_at, snapshot->>'summary' as summary from canvas_version where project_id=%s and kind='structural' order by version desc",
                          (project["id"],)).fetchall()
-    return {"nodes": cur["nodes"] if cur else [], "edges": cur["edges"] if cur else [], "version": cur["version"] if cur else 0,
-            "history": [{"version": h["version"], "at": K.iso(h["created_at"]), "summary": h["summary"]} for h in hist]}
+    snap = cur["snapshot"] if cur else {}
+    return {"nodes": snap.get("nodes", []), "edges": snap.get("edges", []), "version": cur["version"] if cur else 0,
+            "history": [{"version": h["version"], "at": K.iso(h["created_at"]), "summary": h["summary"] or ""} for h in hist]}
 
 
 class CanvasIn(BaseModel):
@@ -101,9 +102,8 @@ def save_structural(body: CanvasIn, project: dict = Depends(require_project), us
         version = (cur["version"] if cur else 0) + 1
         added, superseded = CV.sync_structural_rules(c, project["id"], CV.constraints_from_canvas(nodes, edges, version))
         summary = f"{len(nodes)} nodes, {len(edges)} links — {added} new / {superseded} superseded rules"
-        c.execute("insert into canvas_version (project_id, kind, version, nodes, edges, summary, created_by) values (%s,'structural',%s,%s,%s,%s,%s)",
-                  (project["id"], version, Jsonb(nodes), Jsonb(edges), summary, user["id"]))
-        K.audit(c, project["id"], "system", "A.X.I.S.", f"Structural canvas saved as v{version}", note=f"{added} rules generated, {superseded} superseded.")
+        c.execute("insert into canvas_version (project_id, kind, version, snapshot, created_by) values (%s,'structural',%s,%s,%s)",
+                  (project["id"], version, Jsonb({"nodes": nodes, "edges": edges, "summary": summary}), user["id"]))
         K.touch_project(c, project["id"])
     return {"version": version, "added": added, "superseded": superseded}
 
@@ -112,7 +112,8 @@ def save_structural(body: CanvasIn, project: dict = Depends(require_project), us
 def get_dev(project: dict = Depends(require_project)):
     with conn() as c:
         cur = _latest(c, project["id"], "dev")
-    return {"nodes": cur["nodes"] if cur else [], "edges": cur["edges"] if cur else []}
+    snap = cur["snapshot"] if cur else {}
+    return {"nodes": snap.get("nodes", []), "edges": snap.get("edges", [])}
 
 
 @router.put("/projects/{pid}/dev", status_code=204)
@@ -124,9 +125,9 @@ def save_dev(body: CanvasIn, project: dict = Depends(require_project), user: dic
     with conn() as c:
         c.execute("select pg_advisory_xact_lock(hashtext(%s))", (f"dev:{project['id']}",))
         cur = _latest(c, project["id"], "dev")
-        c.execute("insert into canvas_version (project_id, kind, version, nodes, edges, created_by) values (%s,'dev',%s,%s,%s,%s)",
-                  (project["id"], (cur["version"] if cur else 0) + 1, Jsonb(nodes), Jsonb(edges), user["id"]))
-        K.audit(c, project["id"], "system", "A.X.I.S.", "Development flow saved", note=f"{len(nodes)} stages, {len(edges)} dependencies.")
+        c.execute("insert into canvas_version (project_id, kind, version, snapshot, created_by) values (%s,'dev',%s,%s,%s)",
+                  (project["id"], (cur["version"] if cur else 0) + 1,
+                   Jsonb({"nodes": nodes, "edges": edges, "summary": f"{len(nodes)} stages, {len(edges)} dependencies"}), user["id"]))
         K.touch_project(c, project["id"])
     return Response(status_code=204)
 
@@ -167,28 +168,55 @@ def create_key(body: KeyIn, project: dict = Depends(require_project), user: dict
             raise err(422, "Revoke an existing key before generating a new one.")
         row = c.execute("insert into api_key (project_id, created_by, label, key_hash, last4) values (%s,%s,%s,%s,%s) returning *",
                         (project["id"], user["id"], label[:255], key_hash, last4)).fetchone()
-        K.audit(c, project["id"], "system", "A.X.I.S.", f"API key created for {label}", note=f"Key ending {last4}.")
     return {"key": _key(row), "secret": secret}      # the ONLY time the secret is ever returned
 
 
 @router.post("/projects/{pid}/keys/{key_id}/revoke", status_code=204)
 def revoke_key(key_id: str, project: dict = Depends(require_project)):
     with conn() as c:
-        row = c.execute("update api_key set status='revoked', revoked_at=now() where id=%s and project_id=%s and status='active' returning label",
+        row = c.execute("update api_key set status='revoked', revoked_at=now() where id=%s and project_id=%s and status='active' returning id",
                         (key_id, project["id"])).fetchone()
         if not row:
             raise err(404, "Key not found.")
-        K.audit(c, project["id"], "system", "A.X.I.S.", f"API key revoked for {row['label']}")
     return Response(status_code=204)
 
 
 # ------------------------------------------------------------------ audit feed (all projects of the organization)
+# There is no audit table. The feed is built from check_log, hitl_decision, drift_alert, canvas_version and api_key.
+_AUDIT_SQL = """
+select a.*, p.name as project_name from (
+  select l.id, l.created_at as at, 'context' as kind, coalesce(l.agent, 'agent') as agent, left(l.prompt, 500) as request,
+         l.project_id, null::text as constraint_ref, null::boolean as approved,
+         case when l.event = 'context' then 'Returned ' || coalesce(cardinality(l.retrieved_node_ids), 0) || ' rules.'
+              when l.status = 'degraded' then 'Allowed without a full check (degraded).'
+              when l.status = 'confirm' then 'Conflict found, developer asked.' else 'No conflict found.' end as note
+    from check_log l where l.event in ('context', 'check')
+  union all
+  select h.id, h.created_at, 'hitl', coalesce(h.agent, 'agent'), left(l.prompt, 500), h.project_id, n.ref, h.approved, null
+    from hitl_decision h join check_log l on l.id = h.check_id join knowledge_node n on n.id = h.node_id
+  union all
+  select d.id, d.created_at, 'drift', 'A.X.I.S.', 'Possible drift' || coalesce(' in ' || d.path, ' in a pull request'), d.project_id, n.ref, null, d.details
+    from drift_alert d join knowledge_node n on n.id = d.node_id
+  union all
+  select v.id, v.created_at, 'system', 'A.X.I.S.',
+         case v.kind when 'structural' then 'Structural canvas saved as v' || v.version else 'Development flow saved' end,
+         v.project_id, null, null, v.snapshot->>'summary'
+    from canvas_version v
+  union all
+  select k.id, k.created_at, 'system', 'A.X.I.S.', 'API key created for ' || k.label, k.project_id, null, null, 'Key ending ' || k.last4
+    from api_key k
+  union all
+  select k.id, k.revoked_at, 'system', 'A.X.I.S.', 'API key revoked for ' || k.label, k.project_id, null, null, null
+    from api_key k where k.revoked_at is not null
+) a join project p on p.id = a.project_id
+where p.organization_id = %s order by a.at desc limit 200
+"""
+
+
 @router.get("/audit")
 def audit_feed(user: dict = Depends(current_user)):
     with conn() as c:
-        rows = c.execute(
-            """select a.*, p.name as project_name from audit_event a join project p on p.id = a.project_id
-               where p.organization_id=%s order by a.at desc limit 200""", (user["organization_id"],)).fetchall()
+        rows = c.execute(_AUDIT_SQL, (user["organization_id"],)).fetchall()
     out = []
     for r in rows:
         d = {"id": str(r["id"]), "at": K.iso(r["at"]), "kind": r["kind"], "agent": r["agent"], "request": r["request"],

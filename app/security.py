@@ -74,12 +74,11 @@ def current_user(authorization: str | None = Header(default=None)) -> dict:
     """FastAPI dependency: the signed-in lead/manager as a dict (id, name, email, role, organization_id)."""
     claims = verify_supabase_token(_bearer(authorization))
     with conn() as c:
-        row = c.execute(
-            "select id, organization_id, name, email_address as email, role from app_user where id = %s", (claims["sub"],)
-        ).fetchone()
+        row = c.execute("select id, organization_id, name, role from profile where id = %s", (claims["sub"],)).fetchone()
     if not row:
         # valid Supabase user, but not one of our leads/managers
         raise err(401, "Your session has expired.")
+    row["email"] = claims.get("email", "")      # the email lives in Supabase Auth, not in our profile table
     return row
 
 

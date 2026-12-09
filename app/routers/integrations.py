@@ -4,8 +4,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from ..config import get_settings
-from ..db import Jsonb, conn, vec
-from ..embeddings import embed_many
+from ..db import Jsonb, conn
 from ..errors import err
 from ..security import current_user, require_project
 from ..services import knowledge as K
@@ -154,7 +153,6 @@ def connect(provider: str, body: ConnectIn, project: dict = Depends(require_proj
             c.execute("""insert into source (project_id, integration_id, source_type, external_id, name, status) values (%s,%s,%s,%s,%s,'done')
                          on conflict (integration_id, external_id) do update set name=excluded.name, is_active=true""",
                       (project["id"], integ["id"], stype, s.id, s.name[:255]))
-        K.audit(c, project["id"], "system", "A.X.I.S.", f"{LABEL[provider]} connected", note=f"{len(body.sources)} sources monitored.")
         K.touch_project(c, project["id"])
         return _integration_json(c, integ)
 
@@ -190,7 +188,6 @@ def disconnect(provider: str, project: dict = Depends(require_project)):
         c.execute("update integration set status='disconnected', token_reference=null where project_id=%s and platform=%s", (project["id"], provider))
         c.execute("update source s set is_active=false from integration i where s.integration_id=i.id and i.project_id=%s and i.platform=%s",
                   (project["id"], provider))
-        K.audit(c, project["id"], "system", "A.X.I.S.", f"{LABEL[provider]} disconnected")
     return Response(status_code=204)
 
 
@@ -246,32 +243,32 @@ def ingest(body: Batch, project: dict = Depends(require_project)):
         if not src:
             raise err(404, "Source not found.")
 
-        # 1) upsert evidence, idempotent on (source, externalId)
+        # 1) upsert evidence, idempotent on (source, externalId). Evidence is text only: nothing here is embedded.
         duplicates, todo = 0, []
-        texts = [i.content for i in body.items]
-        embs = embed_many(texts)
-        for item, emb in zip(body.items, embs):
+        for item in body.items:
             old = c.execute("select id, content from evidence where source_id=%s and external_id=%s", (src["id"], item.externalId)).fetchone()
             if old and old["content"] == item.content:
                 duplicates += 1
                 continue
-            meta = {**item.meta, "author_handle": item.author.handle if item.author else None, "parent": item.parentExternalId}
+            meta = {**item.meta, "author_handle": item.author.handle if item.author else None, "source_state": item.itemStatus}
             if old:
-                c.execute("update evidence set content=%s, embedding=%s::vector, source_state=%s, item_status='pending', meta=%s where id=%s",
-                          (item.content, vec(emb), item.itemStatus, Jsonb(meta), old["id"]))
+                c.execute("update evidence set content=%s, metadata=%s, edited_at=%s, item_status='pending' where id=%s",
+                          (item.content, Jsonb(meta), item.updatedAt, old["id"]))
                 ev_id = old["id"]
             else:
                 ev_id = c.execute(
-                    """insert into evidence (project_id, source_id, evidence_type, external_id, parent_external_id, author, content, url,
-                                             source_state, meta, embedding, created_at)
-                       values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::vector,%s) returning id""",
+                    """insert into evidence (project_id, source_id, evidence_type, external_id, thread_key, author, content, url,
+                                             metadata, occurred_at, edited_at)
+                       values (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) returning id""",
                     (project["id"], src["id"], item.evidenceType, item.externalId, item.parentExternalId, item.author.name if item.author else None,
-                     item.content, item.url, item.itemStatus, Jsonb(meta), vec(emb), item.createdAt)).fetchone()["id"]
+                     item.content, item.url, Jsonb(meta), item.createdAt, item.updatedAt)).fetchone()["id"]
             todo.append((item, ev_id))
 
-        # 2) cheap drift check on everything that is new
-        for item, ev_id in todo:
-            pipeline.detect_drift(c, project["id"], ev_id, item.content, body.source.name)
+        # 2) cheap drift check on new pull requests (drift alerts come from pr_check, with the file path and line)
+        if provider == "github":
+            for item, _ in todo:
+                if item.evidenceType == "pull_request" and item.itemStatus != "deleted":
+                    pipeline.check_pull_request(c, project["id"], src["id"], item.externalId, item.meta, item.content)
 
         # 3) rule extraction only where the text looks like a rule
         cand_items = [(i, e) for i, e in todo if i.itemStatus != "deleted" and looks_like_a_rule(i.content, i.evidenceType)]
@@ -291,12 +288,15 @@ def ingest(body: Batch, project: dict = Depends(require_project)):
                                                      evidence_id=ev_id)
                 if outcome != "duplicate":
                     created_titles.append(node["title"])
+        looked_at = {e for _, e in cand_items}
         for item, ev_id in todo:
-            c.execute("update evidence set item_status=%s where id=%s", ("failed" if ev_id in failed else "processed", ev_id))
+            if ev_id in failed:                                   # failed processing counts an attempt (at most 3)
+                c.execute("update evidence set item_status='failed', attempts=least(attempts+1, 3) where id=%s", (ev_id,))
+            else:                                                 # general chat is kept, marked filtered_out
+                c.execute("update evidence set item_status=%s where id=%s", ("processed" if ev_id in looked_at else "filtered_out", ev_id))
 
         c.execute("update source set cursor=%s, last_synced_at=%s where id=%s", (body.cursor, body.fetchedAt, src["id"]))
         c.execute("update integration set last_synced_at=%s where id=%s", (body.fetchedAt, integ["id"]))
         if created_titles:
-            K.audit(c, project["id"], "system", "A.X.I.S.", f"{LABEL[provider]} sync", note="New rule: " + "; ".join(created_titles))
             K.touch_project(c, project["id"])
     return {"accepted": len(body.items) - duplicates, "duplicates": duplicates, "newRules": created_titles}

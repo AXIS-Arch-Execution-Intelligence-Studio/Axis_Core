@@ -38,7 +38,7 @@ def build_output(prompt: str, call=post) -> dict | None:
         f"Rule: {con['body']}\n"
         f"BEFORE doing anything else, ask the developer this yes/no question and wait for the answer: \"{res.get('question')}\"\n"
         f"Then record the answer with the axis_record_decision tool (constraint_ref=\"{con['ref']}\", approved=true or false, "
-        f"request=the original request). If the answer is no, do not do the conflicting part of the request."
+        f"request=the original request, check_id=\"{res.get('checkId', '')}\"). If the answer is no, do not do the conflicting part of the request."
     )
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}
 

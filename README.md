@@ -13,7 +13,7 @@ cp .env.example .env            # fill in the Supabase / Gemini / OAuth values (
 ```
 
 1. Supabase dashboard: enable the `vector` extension. Optionally turn off "Allow new users to sign up" (see *Accounts*).
-2. Run `supabase/migrations/0001..0005` in order (SQL editor or `supabase db push`).
+2. Run `supabase/migrations/0001..0006` in order (SQL editor or `supabase db push`). See *Database* below; 0006 reshapes existing tables.
 3. In `.env`, URL-encode special characters in the `DATABASE_URL` password (`@` becomes `%40`).
 4. Generate `TOKEN_VAULT_KEY`: `python3 -c "import os,base64;print(base64.b64encode(os.urandom(32)).decode())"`.
 
@@ -34,6 +34,19 @@ docker run -d --name axis-test-pg -e POSTGRES_HOST_AUTH_METHOD=trust -p 5544:543
 TEST_PG='postgresql://postgres@127.0.0.1:5544/{db}' EMBEDDER=hash python3 -m pytest tests
 ```
 
+## Database
+
+The schema follows the development ER diagram (`diagrams/erd.jpeg`, class diagram `diagrams/uml_axis - for_dev.jpeg`, table list in
+`axis-agent-context/docs/schema-alignment.md`). Migrations are numbered and never edited once applied; schema changes go in a new file.
+
+Running `0006_align_dev_schema.sql` in the Supabase SQL editor:
+1. Make sure `0001` to `0005` are already applied (`python scripts/check_env.py` lists the tables).
+2. Optional but wise on a database with real data: Dashboard, Database, Backups, or `pg_dump` first. 0006 renames and drops columns and drops `audit_event`.
+3. Dashboard, SQL Editor, New query. Paste the whole content of `supabase/migrations/0006_align_dev_schema.sql` and press Run. Run it once only (it is not repeatable);
+   it is one transaction, so an error changes nothing.
+4. Check: `select count(*) from check_log;` and `select count(*) from pr_check;` work, and `python scripts/check_env.py` reports all tables present.
+5. Deploy the matching backend code (it no longer knows `app_user` or `audit_event`) and restart uvicorn.
+
 ## Accounts and API keys
 
 - **Leads / managers** have accounts (Supabase Auth) and use the web app. `POST /auth/signup` is currently public and
@@ -49,7 +62,8 @@ curl -X POST localhost:8000/rag/context -H "Authorization: Bearer $AXIS_KEY" -H 
 curl -X POST localhost:8000/rag/check   -H "Authorization: Bearer $AXIS_KEY" -H 'content-type: application/json' -d '{"request":"store passwords in plain text"}'
 ```
 
-`/rag/check` returns `allow` or `confirm` (plus a yes/no `question`); the agent reports the answer to `/rag/decision`.
+`/rag/check` returns `allow` or `confirm` (plus a yes/no `question` and a `checkId`); the agent reports the answer to `/rag/decision`, passing `check_id` when it has it.
+Every context request and check is stored in `check_log`; the app's Audit view is built from `check_log`, `hitl_decision`, `drift_alert`, `canvas_version` and `api_key`.
 
 ## Slack and GitHub sign-in (OAuth)
 
@@ -107,9 +121,9 @@ The hook never blocks: if A.X.I.S. is slow or down (4 s limit), the prompt goes 
 
 ## Status
 
-- Done: everything above, rule extraction from documents and Slack/GitHub evidence, supersession, drift, audit log.
+- Done: everything above, rule extraction from documents and Slack/GitHub evidence (each rule keeps its exact source quote), supersession, drift alerts from GitHub pull requests, audit log.
 - Not built yet: the real FastMCP server described in the project plan. Today agents use `/rag/*` or the `/mcp` prototype above.
-- Not covered by automated tests: real Gemini output, real Slack/GitHub OAuth, real Supabase Auth.
+- Not covered by automated tests: real Gemini output, real Slack/GitHub OAuth, real Supabase Auth, a real GitHub pull request payload (drift needs `meta.headSha`, `meta.path`, `meta.line` and a PR number from the connector).
 
 ## Notes
 - Check your setup any time with `python scripts/check_env.py` inside the activated venv (prints no secrets).

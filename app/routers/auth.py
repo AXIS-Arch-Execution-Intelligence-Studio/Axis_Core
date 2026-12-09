@@ -1,6 +1,6 @@
 """Accounts. Only leads / managers exist as users (developers use API keys).
 
-Supabase Auth owns the password; we own the profile row (app_user) and the organization.
+Supabase Auth owns the password; we own the profile row (profile) and the organization.
 """
 import re
 
@@ -50,16 +50,12 @@ def _validate(name: str, email: str, password: str, role: str) -> tuple[str, str
 @router.post("/signup")
 def signup(body: Signup):
     name, email = _validate(body.name, body.email, body.password, body.role)
-    with conn() as c:
-        if c.execute("select 1 from app_user where lower(email_address)=%s", (email,)).fetchone():
-            raise err(409, "An account with this email already exists.")
-    uid = sb.create_user(email, body.password, name, body.role)           # 1) account in Supabase Auth
+    uid = sb.create_user(email, body.password, name, body.role)           # 1) account in Supabase Auth (409 if the email exists)
     try:
         with conn() as c:                                                 # 2) our profile + organization, one transaction
             org = c.execute("insert into organization (name) values (%s) returning id",
                             ((body.organization or f"{name}'s organization").strip()[:255],)).fetchone()
-            c.execute("insert into app_user (id, organization_id, name, email_address, role) values (%s,%s,%s,%s,%s)",
-                      (uid, org["id"], name, email, body.role))
+            c.execute("insert into profile (id, organization_id, name, role) values (%s,%s,%s,%s)", (uid, org["id"], name, body.role))
     except Exception:
         sb.delete_user(uid)                                               # do not leave a half-created account behind
         raise err(500, "Could not create the account.")
@@ -71,7 +67,7 @@ def login(body: Login):
     session = sb.password_login(body.email.strip().lower(), body.password)
     claims = verify_supabase_token(session["accessToken"])
     with conn() as c:
-        if not c.execute("select 1 from app_user where id=%s", (claims["sub"],)).fetchone():
+        if not c.execute("select 1 from profile where id=%s", (claims["sub"],)).fetchone():
             raise err(401, "Incorrect email or password entered.")  # a Supabase user that is not a lead/manager
     return session
 
@@ -104,14 +100,10 @@ class NewMember(BaseModel):
 def add_member(body: NewMember, user: dict = Depends(current_user)):
     """A lead/manager creates an account for a colleague in the SAME organization (this is the only way in besides /signup)."""
     name, email = _validate(body.name, body.email, body.password, body.role)
-    with conn() as c:
-        if c.execute("select 1 from app_user where lower(email_address)=%s", (email,)).fetchone():
-            raise err(409, "An account with this email already exists.")
     uid = sb.create_user(email, body.password, name, body.role)
     try:
         with conn() as c:
-            c.execute("insert into app_user (id, organization_id, name, email_address, role) values (%s,%s,%s,%s,%s)",
-                      (uid, user["organization_id"], name, email, body.role))
+            c.execute("insert into profile (id, organization_id, name, role) values (%s,%s,%s,%s)", (uid, user["organization_id"], name, body.role))
     except Exception:
         sb.delete_user(uid)
         raise err(500, "Could not create the account.")

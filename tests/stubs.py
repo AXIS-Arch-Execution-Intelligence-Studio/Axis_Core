@@ -46,15 +46,16 @@ def _gemini_reply(prompt: str) -> dict:
     if "TEXTS:" in prompt:
         items = []
         for m in re.finditer(r"\[(\d+)\] (.+?)(?=\n\n\[\d+\]|\Z)", prompt.split("TEXTS:", 1)[1], re.S):
-            i, txt = int(m.group(1)), m.group(2).lower()
+            i, raw = int(m.group(1)), m.group(2)
+            txt, quote = raw.lower(), raw.strip()[:150]
             if "redis" in txt and "instead" in txt:
                 items.append({"source_index": i, "kind": "decision", "title": "Use Memcached for caching instead of Redis",
-                              "body": "We switched session caching from Redis to Memcached.", "severity": "medium", "confidence": 0.9, "forbidden_terms": ["redis"]})
+                              "body": "We switched session caching from Redis to Memcached.", "severity": "medium", "confidence": 0.9, "forbidden_terms": ["redis"], "quote": quote})
             elif "redis" in txt:
                 items.append({"source_index": i, "kind": "decision", "title": "Use Redis for session caching",
-                              "body": "All session caching goes through Redis.", "severity": "high", "confidence": 0.9, "forbidden_terms": ["mongodb"]})
+                              "body": "All session caching goes through Redis.", "severity": "high", "confidence": 0.9, "forbidden_terms": ["mongodb"], "quote": quote})
             elif "must" in txt or "never" in txt:
-                items.append({"source_index": i, "kind": "constraint", "title": "Rule from text " + str(i), "body": txt[:120], "severity": "low", "confidence": 0.7})
+                items.append({"source_index": i, "kind": "constraint", "title": "Rule from text " + str(i), "body": txt[:120], "severity": "low", "confidence": 0.7, "quote": quote})
         return {"items": items}
     if "EXISTING RULE" in prompt:
         return {"relation": "replaces" if "memcached" in prompt.lower() else "unrelated"}

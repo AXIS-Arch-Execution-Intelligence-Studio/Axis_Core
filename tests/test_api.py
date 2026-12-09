@@ -222,9 +222,12 @@ def test_document_upload_pipeline(api):
     from app.db import conn
     with conn() as c:
         src = c.execute("select * from source where project_id=%s and external_id=%s", (pid, d["id"])).fetchone()
-        n = c.execute("select count(*) as n from evidence where source_id=%s and document_id=%s", (src["id"], d["id"])).fetchone()["n"]
+        n = c.execute("select count(*) as n from evidence where source_id=%s and evidence_type='document_section'", (src["id"],)).fetchone()["n"]
+        sec = c.execute("select metadata, thread_key from evidence where source_id=%s limit 1", (src["id"],)).fetchone()
+        q = c.execute("select l.quote from evidence_link l join evidence e on e.id=l.evidence_id where e.source_id=%s", (src["id"],)).fetchall()
     assert src["source_type"] == "document" and src["integration_id"] is None and src["name"] == "arch.md"
     assert src["status"] == "done" and src["error"] is None and n >= 1
+    assert "section" in sec["metadata"] and q and all(x["quote"] and x["quote"].lower() in DOC.decode().lower() for x in q)   # exact source sentence, stored with the link
     assert set(d) == {"id", "name", "sizeLabel", "uploadedAt", "status", "extracted"}        # the upload response did not change
     # a document that cannot be read ends as Failed, not stuck on Processing
     bad = ok(api.call("POST", f"/projects/{pid}/docs", t, files={"file": ("broken.pdf", b"%PDF-not-really")}), 201)
@@ -338,12 +341,20 @@ def test_rag_context_check_decision(api):
     assert api.call("POST", "/rag/decision", key, json={"constraint_ref": "NOPE-1", "request": "x", "approved": True}).status_code == 404
     from app.db import conn
     with conn() as c:
-        h = c.execute("select h.approved, h.channel, k.label from hitl_decision h join api_key k on k.id=h.api_key_id").fetchone()
-    assert h == {"approved": False, "channel": "mcp", "label": "agent"}                  # recorded against the developer's key
+        h = c.execute("select h.approved, h.channel, k.label, h.check_id, l.event from hitl_decision h join api_key k on k.id=h.api_key_id "
+                      "join check_log l on l.id=h.check_id").fetchone()
+        logs = c.execute("select event, status from check_log where project_id=%s", (pid,)).fetchall()
+    assert {k: h[k] for k in ("approved", "channel", "label")} == {"approved": False, "channel": "mcp", "label": "agent"}   # recorded against the developer's key
+    assert h["event"] == "decision"                                                       # no check id given and the prompt differed: a new log row
+    assert {"event": "context", "status": "ok"} in logs and {"event": "check", "status": "confirm"} in logs and {"event": "check", "status": "degraded"} in logs
+    chk = ok(api.call("POST", "/rag/check", key, json={"request": "store the redis session data in MongoDB instead", "agent": "Claude Code"}))
+    ok(api.call("POST", "/rag/decision", key, json={"constraint_ref": S["con_ref"], "request": "anything", "approved": True, "check_id": chk["checkId"]}), 201)
+    with conn() as c:
+        assert c.execute("select count(*) as n from hitl_decision where check_id=%s", (chk["checkId"],)).fetchone()["n"] == 1
     feed = ok(api.call("GET", "/audit", t))
     kinds = {r["kind"] for r in feed}
     assert {"hitl", "context", "system"} <= kinds
-    hitl = next(r for r in feed if r["kind"] == "hitl")
+    hitl = next(r for r in feed if r["kind"] == "hitl" and r["approved"] is False)
     assert hitl["approved"] is False and hitl["constraintRef"] == S["con_ref"] and hitl["agent"] == "Claude Code" and hitl["projectName"] == "Payments"
     assert ok(api.call("GET", "/audit", S["zed"])) == []                                      # audit is per organization
 
@@ -403,10 +414,28 @@ def test_supersession_and_drift(api):
     assert new[0].get("supersedes"), "the replacing rule must point at the rule it replaced"
     old = next(x for x in rules if x["ref"] == new[0]["supersedes"])
     assert old["status"] == "superseded" and "Redis" in old["title"]
-    # drift: a later message contains a term a constraint forbids ("redis" is forbidden by the new Memcached rule)
+    # a Slack message never raises drift: alerts come from pull request checks only
     ok(api.call("POST", f"/projects/{pid}/ingest", t, json=batch([item("3.001", "I just added a Redis client to the checkout service for session storage.")])))
+    assert [a for a in ok(api.call("GET", "/audit", t)) if a["kind"] == "drift"] == []
+    # a GitHub pull request that contains a term a constraint forbids ("redis" is forbidden by the new Memcached rule)
+    from app.db import conn
+    with conn() as c:
+        integ = c.execute("insert into integration (project_id, platform, external_account_id, status) values (%s,'github','acme','active') returning id", (pid,)).fetchone()["id"]
+        c.execute("insert into source (project_id, integration_id, source_type, external_id, name, status) values (%s,%s,'github_repo','acme/shop','acme/shop','done')", (pid, integ))
+    pr = {**item("pr-42", "Add a Redis client to checkout", etype="pull_request"), "provider": "github", "sourceExternalId": "acme/shop",
+          "meta": {"headSha": "abc123", "path": "src/checkout/session.py", "line": 17}}
+    gh = {"provider": "github", "source": {"provider": "github", "externalId": "acme/shop", "kind": "github_repo", "name": "acme/shop", "isActive": True, "lastSyncedAt": None},
+          "items": [pr], "cursor": "g1", "fetchedAt": "2026-11-09T10:00:00Z"}
+    ok(api.call("POST", f"/projects/{pid}/ingest", t, json=gh))
     drift = [a for a in ok(api.call("GET", "/audit", t)) if a["kind"] == "drift"]
-    assert drift and drift[0]["constraintRef"] == new[0]["ref"]
+    assert drift and drift[0]["constraintRef"] == new[0]["ref"] and "src/checkout/session.py" in drift[0]["request"]
+    with conn() as c:
+        row = c.execute("select p.pr_number, p.head_sha, p.status, p.finished_at, d.path, d.line, d.severity, d.confirmed, d.status as dstatus "
+                        "from drift_alert d join pr_check p on p.id=d.pr_check_id where d.project_id=%s", (pid,)).fetchone()
+        ev = c.execute("select item_status, attempts from evidence where external_id in ('1.001','1.003') and project_id=%s order by external_id", (pid,)).fetchall()
+    assert (row["pr_number"], row["head_sha"], row["status"], row["path"], row["line"]) == (42, "abc123", "done", "src/checkout/session.py", 17)
+    assert row["finished_at"] is not None and row["confirmed"] is False and row["dstatus"] == "open" and row["severity"] in ("high", "medium", "low")
+    assert [e["item_status"] for e in ev] == ["filtered_out", "filtered_out"]            # chit-chat is kept but not processed
 
 
 def test_disconnect_and_cleanup(api):

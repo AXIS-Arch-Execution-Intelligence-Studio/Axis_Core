@@ -35,8 +35,9 @@ class DecisionIn(BaseModel):
     approved: bool
     agent: str | None = None
     channel: str = "mcp"
+    check_id: str | None = None      # the "checkId" returned by /rag/check (optional)
 
 
 @router.post("/decision", status_code=201)
 def decision(body: DecisionIn, key: dict = Depends(require_api_key)):
-    return T.record_decision(key, body.constraint_ref, body.request, body.approved, body.agent, body.channel)
+    return T.record_decision(key, body.constraint_ref, body.request, body.approved, body.agent, body.channel, body.check_id)

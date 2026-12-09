@@ -107,7 +107,7 @@ def sync_structural_rules(c: Connection, project_id, generated: list[dict]) -> t
     superseded = 0
     for key, row in existing.items():
         if row["status"] == "active" and key not in gen_keys:
-            c.execute("update knowledge_node set status='superseded' where id=%s", (row["id"],))
+            c.execute("update knowledge_node set status='superseded', superseded_at=now() where id=%s", (row["id"],))
             superseded += 1
 
     added = 0
@@ -121,7 +121,7 @@ def sync_structural_rules(c: Connection, project_id, generated: list[dict]) -> t
             added += 1
         else:
             c.execute(
-                """update knowledge_node set title=%s, body=%s, severity=%s, status='active', source_label=%s,
+                """update knowledge_node set title=%s, body=%s, severity=%s, status='active', superseded_at=null, source_label=%s,
                           embedding=%s::vector where id=%s""",
                 (g["title"], g["body"], g["severity"], g["source"]["label"], K.vec(e), prev["id"]),
             )

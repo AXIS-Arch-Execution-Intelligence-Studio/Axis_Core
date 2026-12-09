@@ -2,12 +2,12 @@
 extract text -> chunk -> embed -> extract rules -> de-duplicate. The UI polls GET /docs until 'Indexed' / 'Failed'.
 
 Each upload is also a `source` row with source_type 'document' and no integration (external_id = the document id).
-Its status moves queued -> processing -> done | failed; the `document` row keeps what the upload screen shows."""
+Its status moves queued -> processing -> done | failed. Each section of the text is an `evidence` row of type
+'document_section' (heading in metadata). The `document` row keeps what the upload screen shows."""
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Response, UploadFile
 
 from ..config import get_settings
-from ..db import conn, vec
-from ..embeddings import embed_many
+from ..db import Jsonb, conn
 from ..errors import err
 from ..security import current_user, require_project
 from ..services import knowledge as K
@@ -62,18 +62,16 @@ def process_document(doc_id, project_id, name: str, data: bytes) -> None:
         chunks = chunk_text(extract_text(name, data))
         if not chunks:
             raise ValueError("No readable text found in this document.")
-        texts = [ch["text"] for ch in chunks]
-        embs = embed_many(texts)
         ev_ids = []
-        with conn() as c:
-            for i, (ch, e) in enumerate(zip(chunks, embs)):
+        with conn() as c:                                           # evidence is stored as text only; only rules are embedded
+            for i, ch in enumerate(chunks):
                 ev = c.execute(
-                    """insert into evidence (project_id, source_id, document_id, evidence_type, external_id, content, embedding, item_status, meta)
-                       values (%s,%s,%s,'document_chunk',%s,%s,%s::vector,'processed','{}') returning id""",
-                    (project_id, src_id, doc_id, f"{doc_id}:{i}", ch["text"], vec(e)),
+                    """insert into evidence (project_id, source_id, evidence_type, external_id, content, item_status, metadata)
+                       values (%s,%s,'document_section',%s,%s,'processed',%s) returning id""",
+                    (project_id, src_id, f"{doc_id}:{i}", ch["text"], Jsonb({"section": ch["section"]})),
                 ).fetchone()
                 ev_ids.append(ev["id"])
-        created, nodes = 0, []
+        created = 0
         for start in range(0, len(chunks), 5):                      # 5 chunks per LLM call keeps the bill small
             batch = chunks[start:start + 5]
             cands = extract_rules([b["text"] for b in batch])
@@ -84,11 +82,9 @@ def process_document(doc_id, project_id, name: str, data: bytes) -> None:
                     outcome, node = pipeline.consolidate(c, project_id, cand, source=src, evidence_id=ev_ids[start + cand.source_index])
                     if outcome != "duplicate":
                         created += 1
-                        nodes.append(node["ref"])
         with conn() as c:
             c.execute("update document set status='Indexed', extracted=%s where id=%s", (created, doc_id))
             _set_source_status(c, project_id, doc_id, "done")
-            K.audit(c, project_id, "system", "A.X.I.S.", f"Indexed {name}", note=f"{created} rules extracted: {', '.join(nodes)}" if nodes else "No new rules found.")
     except Exception as e:  # noqa: BLE001 - a background task must never die silently
         msg = str(e)[:300] if isinstance(e, (ValueError, LLMError)) else "Processing failed."
         with conn() as c:
@@ -113,5 +109,5 @@ def delete_doc(doc_id: str, project: dict = Depends(require_project)):
             c.execute("delete from knowledge_node where project_id=%s and source_type='document' and source_label=%s", (project["id"], d["name"]))
             c.execute("delete from source where project_id=%s and source_type='document' and integration_id is null and external_id=%s",
                       (project["id"], str(doc_id)))
-            c.execute("delete from document where id=%s", (doc_id,))   # evidence chunks go with it (on delete cascade)
+            c.execute("delete from document where id=%s", (doc_id,))   # its evidence goes with the source (on delete cascade)
     return Response(status_code=204)

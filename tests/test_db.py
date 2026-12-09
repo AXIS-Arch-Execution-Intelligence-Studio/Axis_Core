@@ -16,7 +16,7 @@ def project(server):
         uid = uuid.uuid4()
         c.execute("insert into auth.users (id, email) values (%s,%s)", (uid, f"{uid}@t.io"))
         org = c.execute("insert into organization (name) values ('T') returning id").fetchone()["id"]
-        c.execute("insert into app_user (id, organization_id, name, email_address, role) values (%s,%s,'T',%s,'Technical Lead')", (uid, org, f"{uid}@t.io"))
+        c.execute("insert into profile (id, organization_id, name, role) values (%s,%s,'T','Technical Lead')", (uid, org))
         pid = c.execute("insert into project (organization_id, name) values (%s,%s) returning id", (org, f"p-{uid}")).fetchone()["id"]
     return {"pid": pid, "org": org, "uid": uid}
 
@@ -66,13 +66,17 @@ def test_trace_links_and_expansion(project, server):
         old = mk(c, pid, "Use MySQL", "The database is MySQL for all services in production.")
         new = mk(c, pid, "Use PostgreSQL", "The database is PostgreSQL for all services in production.")
         K.supersede(c, old["id"], new["id"])
+        row = c.execute("select status, superseded_at, valid_from from knowledge_node where id=%s", (old["id"],)).fetchone()
+        assert row["status"] == "superseded" and row["superseded_at"] is not None
+        assert c.execute("select superseded_at from knowledge_node where id=%s", (new["id"],)).fetchone()["superseded_at"] is None
+        assert c.execute("select project_id from trace_link where source_node_id=%s", (new["id"],)).fetchone()["project_id"] == pid
         res = retrieval.search(c, pid, "postgresql production database")
         assert res[0]["title"] == "Use PostgreSQL"
         assert {"link": "supersedes", "direction": "out", "ref": old["ref"], "title": "Use MySQL", "status": "superseded"} in res[0]["related"]
         rules = K.list_rules(c, pid)
         assert next(r for r in rules if r["id"] == str(new["id"]))["supersedes"] == old["ref"]
         with pytest.raises(psycopg.errors.CheckViolation):
-            c.execute("insert into trace_link (source_node_id, target_node_id, link_type) values (%s,%s,'supersedes')", (new["id"], new["id"]))
+            c.execute("insert into trace_link (project_id, source_node_id, target_node_id, link_type) values (%s,%s,%s,'supersedes')", (pid, new["id"], new["id"]))
 
 
 def test_indexes_exist(server):
@@ -80,7 +84,7 @@ def test_indexes_exist(server):
         idx = {r["indexname"]: r["indexdef"] for r in c.execute("select indexname, indexdef from pg_indexes where tablename in ('knowledge_node','evidence')").fetchall()}
     assert "hnsw" in idx["knowledge_node_embedding_hnsw"] and "vector_cosine_ops" in idx["knowledge_node_embedding_hnsw"]
     assert "gin" in idx["knowledge_node_keyword_gin"]
-    assert "hnsw" in idx["evidence_embedding_hnsw"]
+    assert "evidence_embedding_hnsw" not in idx                   # only knowledge nodes are embedded
 
 
 def test_rls_isolates_organizations(project, dburl):
@@ -89,7 +93,7 @@ def test_rls_isolates_organizations(project, dburl):
         uid2 = uuid.uuid4()
         c.execute("insert into auth.users (id, email) values (%s,%s)", (uid2, f"{uid2}@o.io"))
         org2 = c.execute("insert into organization (name) values ('O2') returning id").fetchone()["id"]
-        c.execute("insert into app_user (id, organization_id, name, email_address, role) values (%s,%s,'B',%s,'Project Manager')", (uid2, org2, f"{uid2}@o.io"))
+        c.execute("insert into profile (id, organization_id, name, role) values (%s,%s,'B','Project Manager')", (uid2, org2))
         p2 = c.execute("insert into project (organization_id, name) values (%s,'secret-proj') returning id", (org2,)).fetchone()["id"]
         mk(c, p2, "Org2 secret rule", "Only org two may read this rule body.")
         c.execute("insert into api_key (project_id, created_by, label, key_hash, last4) values (%s,%s,'k','h'||%s,'abcd')", (p2, uid2, str(uid2)))
@@ -192,3 +196,79 @@ def test_migration_0005_backfills_existing_sources(dburl):
     finally:
         with psycopg.connect(admin, autocommit=True) as c:
             c.execute("drop database if exists axis_pytest_0004")
+
+
+# ---------------------------------------------------------------- 0006: align with the development ER diagram
+def test_migration_0006_upgrades_a_database_with_data(dburl):
+    """A database that stopped at 0005 and holds rows in the old shape: 0006 keeps the data and reshapes it."""
+    root = pathlib.Path(__file__).resolve().parents[1]
+    admin = dburl.replace("axis_pytest", "postgres")
+    old = dburl.replace("axis_pytest", "axis_pytest_0005")
+    with psycopg.connect(admin, autocommit=True) as c:
+        c.execute("drop database if exists axis_pytest_0005")
+        c.execute("create database axis_pytest_0005 encoding 'UTF8' template template0 lc_collate 'C' lc_ctype 'C'")
+    try:
+        with psycopg.connect(old, autocommit=True) as c:
+            for f in [root / "scripts/test_bootstrap.sql", *sorted((root / "supabase/migrations").glob("000[1-5]_*.sql"))]:
+                c.execute(f.read_text())
+            uid = c.execute("insert into auth.users (email) values ('a@b.c') returning id").fetchone()[0]
+            org = c.execute("insert into organization (name) values ('T') returning id").fetchone()[0]
+            c.execute("insert into app_user (id, organization_id, name, email_address, role) values (%s,%s,'A','a@b.c','Technical Lead')", (uid, org))
+            pid = c.execute("insert into project (organization_id, name) values (%s,'p') returning id", (org,)).fetchone()[0]
+            c.execute("insert into project_member (project_id, user_id) values (%s,%s)", (pid, uid))
+            key = c.execute("insert into api_key (project_id, created_by, label, key_hash, last4) values (%s,%s,'k','h','abcd') returning id", (pid, uid)).fetchone()[0]
+            doc = c.execute("insert into document (project_id, name, size_bytes, status) values (%s,'old.md',10,'Indexed') returning id", (pid,)).fetchone()[0]
+            ev = c.execute("insert into evidence (project_id, document_id, evidence_type, content, meta) values (%s,%s,'document_chunk','text','{}') returning id", (pid, doc)).fetchone()[0]
+            n1 = c.execute("insert into knowledge_node (project_id, ref, kind, title, body, source_type, source_label) values (%s,'C-1','constraint','t','b','slack','x') returning id", (pid,)).fetchone()[0]
+            n2 = c.execute("insert into knowledge_node (project_id, ref, kind, title, body, status, source_type, source_label) values (%s,'C-2','constraint','t2','b2','superseded','slack','x') returning id", (pid,)).fetchone()[0]
+            c.execute("insert into trace_link (source_node_id, target_node_id, link_type) values (%s,%s,'supersedes')", (n1, n2))
+            c.execute("insert into evidence_link (node_id, evidence_id) values (%s,%s)", (n1, ev))
+            c.execute("insert into drift_alert (evidence_id, constraint_id, details) values (%s,%s,'d')", (ev, n1))
+            c.execute("insert into hitl_decision (constraint_id, api_key_id, request, approved) values (%s,%s,'req',true)", (n1, key))
+            c.execute("insert into audit_event (project_id, kind, agent, request) values (%s,'context','Cursor','q')", (pid,))
+            c.execute("insert into canvas_version (project_id, kind, version, nodes, edges, summary) values (%s,'structural',1,'[]','[]','s')", (pid,))
+            c.execute((root / "supabase/migrations/0006_align_dev_schema.sql").read_text())
+            q = lambda sql: c.execute(sql).fetchall()  # noqa: E731
+            assert q("select name from profile") == [("A",)]
+            assert q("select count(*) from project_member where profile_id is not null") == [(1,)]
+            assert q("select source_type, status from source where project_id is not null") == [("document", "done")]   # the document became a source
+            assert q("select evidence_type, metadata from evidence") == [("document_section", {})]
+            assert q("select count(*) from evidence where source_id is not null") == [(1,)]
+            assert q("select count(*) from check_log where event='context'") == [(1,)]                                  # the context audit row moved
+            assert q("select count(*) from hitl_decision h join check_log l on l.id = h.check_id where l.prompt='req'") == [(1,)]
+            assert q("select severity, pr_check_id is null from drift_alert") == [("medium", True)]
+            assert q("select superseded_at is not null from knowledge_node where status='superseded'") == [(True,)]
+            assert q("select snapshot from canvas_version") == [({"nodes": [], "edges": [], "summary": "s"},)]
+            assert q("select count(*) from trace_link where project_id is not null") == [(1,)]
+            assert q("select count(*) from evidence_link where project_id is not null") == [(1,)]
+            assert q("select to_regclass('audit_event'), to_regclass('app_user')") == [(None, None)]
+            assert q("select relrowsecurity from pg_class where relname in ('check_log', 'pr_check')") == [(True,), (True,)]
+    finally:
+        with psycopg.connect(admin, autocommit=True) as c:
+            c.execute("drop database if exists axis_pytest_0005")
+
+
+def test_dev_erd_tables_and_columns_exist(server):
+    """The 16 tables of the development ER diagram, with the columns docs/schema-alignment.md lists."""
+    want = {
+        "organization": "id name created_at", "profile": "id organization_id name role created_at",
+        "project": "id organization_id name description created_at updated_at", "project_member": "id project_id profile_id role joined_at",
+        "api_key": "id project_id created_by key_hash label status created_at revoked_at",
+        "integration": "id project_id platform external_account_id token_reference status connected_by created_at",
+        "source": "id project_id integration_id source_type external_id name is_active status error version last_synced_at created_at",
+        "evidence": "id project_id source_id evidence_type external_id thread_key author author_role content url metadata occurred_at edited_at "
+                    "item_status attempts expires_at created_at",
+        "knowledge_node": "id project_id kind title body status confidence created_by decision_number severity rule_patterns related_terms progress "
+                          "position_x position_y code_paths embedding keyword_index valid_from superseded_at created_at updated_at",
+        "trace_link": "id project_id source_node_id target_node_id link_type created_at", "evidence_link": "node_id evidence_id project_id quote created_at",
+        "canvas_version": "id project_id version snapshot created_by created_at",
+        "check_log": "id project_id api_key_id agent event prompt file_paths current_stage_id retrieved_node_ids llm_output models timings_ms status created_at",
+        "pr_check": "id project_id source_id pr_number head_sha status created_at finished_at",
+        "drift_alert": "id project_id pr_check_id node_id path line details severity confirmed status created_at resolved_at",
+        "hitl_decision": "id project_id check_id node_id api_key_id question_type approved chosen_node_id channel agent created_at",
+    }
+    with db.conn() as c:
+        for table, cols in want.items():
+            have = {r["column_name"] for r in c.execute("select column_name from information_schema.columns where table_name=%s", (table,)).fetchall()}
+            assert set(cols.split()) <= have, (table, set(cols.split()) - have)
+        assert c.execute("select to_regclass('audit_event') as t").fetchone()["t"] is None

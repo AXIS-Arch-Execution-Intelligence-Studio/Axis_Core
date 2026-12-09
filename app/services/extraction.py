@@ -17,6 +17,7 @@ class Candidate(BaseModel):
     severity: Literal["high", "medium", "low"] = "medium"
     confidence: float = Field(default=0.8, ge=0, le=1)
     forbidden_terms: list[str] = []
+    quote: str = ""          # the exact sentence of the source text the rule comes from
 
 
 class ExtractionResult(BaseModel):
@@ -30,6 +31,16 @@ _SIGNAL = re.compile(
     r"no longer|migrate|use [A-Za-z0-9_.-]+ (?:for|instead)|banned|only)\b",
     re.I,
 )
+
+
+def _squash(t: str) -> str:
+    return re.sub(r"\s+", " ", t).strip().lower()
+
+
+def quote_in(text: str, quote: str) -> bool:
+    """True when `quote` really appears in `text` (ignoring case and line breaks)."""
+    q = _squash(quote)
+    return len(q) >= 8 and q in _squash(text)
 
 
 def looks_like_a_rule(text: str, evidence_type: str = "message") -> bool:
@@ -55,14 +66,15 @@ def extract_rules(texts: list[str]) -> list[Candidate]:
     prompt = (
         "Return JSON: {\"items\":[{\"source_index\":int,\"kind\":\"requirement|decision|constraint\","
         "\"title\":\"short imperative title\",\"body\":\"one or two sentences\",\"severity\":\"high|medium|low\","
-        "\"confidence\":0-1,\"forbidden_terms\":[\"lowercase phrases whose presence in a code request would break the rule\"]}]}\n\n"
+        "\"confidence\":0-1,\"quote\":\"the exact sentence copied from the text\",\"forbidden_terms\":[\"lowercase phrases whose presence in a code request would break the rule\"]}]}\n\n"
         f"TEXTS:\n{numbered}"
     )
     last: LLMError | None = None
     for attempt in range(3):  # report: ingestion retries up to 3 times
         try:
             res = generate_json(prompt, ExtractionResult, system=SYSTEM, timeout=45)
-            return [c for c in res.items if c.source_index < len(texts)]
+            # a rule must quote its source: drop any whose quote is not found in the text it points at
+            return [c for c in res.items if c.source_index < len(texts) and quote_in(texts[c.source_index], c.quote)]
         except LLMError as e:
             last = e
             time.sleep(0.5 * (attempt + 1))

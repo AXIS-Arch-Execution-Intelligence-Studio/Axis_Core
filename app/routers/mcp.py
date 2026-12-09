@@ -34,9 +34,9 @@ TOOLS = {t["name"]: t for t in (
           {"request": {**_S, "description": "The developer's request"}},
           ["request"], lambda key, a: T.check_request(key, a["request"], a.get("agent"))),
     _tool("axis_record_decision", "Record the developer's yes/no answer to a rule-conflict question.",
-          {"constraint_ref": _S, "request": _S, "approved": {"type": "boolean"}},
+          {"constraint_ref": _S, "request": _S, "approved": {"type": "boolean"}, "check_id": _S},
           ["constraint_ref", "request", "approved"],
-          lambda key, a: T.record_decision(key, a["constraint_ref"], a["request"], bool(a["approved"]), a.get("agent"), "mcp")),
+          lambda key, a: T.record_decision(key, a["constraint_ref"], a["request"], bool(a["approved"]), a.get("agent"), "mcp", a.get("check_id"))),
 )}
 
 

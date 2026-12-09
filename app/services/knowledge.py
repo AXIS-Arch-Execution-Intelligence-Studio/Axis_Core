@@ -1,4 +1,4 @@
-"""Knowledge nodes (the company brain): create, list, supersede, audit."""
+"""Knowledge nodes (the company brain): create, list, supersede, link evidence, check log."""
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
@@ -56,16 +56,24 @@ def insert_node(
 
 
 def supersede(c: Connection, old_id, new_id) -> None:
-    c.execute("update knowledge_node set status='superseded' where id=%s", (old_id,))
+    """The old node stays in the graph as 'superseded'; the new one is valid from now on; a `supersedes` link records it."""
+    c.execute("update knowledge_node set status='superseded', superseded_at=now() where id=%s", (old_id,))
+    c.execute("update knowledge_node set valid_from=now() where id=%s", (new_id,))
     c.execute(
-        "insert into trace_link (source_node_id, target_node_id, link_type) values (%s,%s,'supersedes') on conflict do nothing",
-        (new_id, old_id),
+        """insert into trace_link (project_id, source_node_id, target_node_id, link_type)
+           select project_id, %s, %s, 'supersedes' from knowledge_node where id=%s on conflict do nothing""",
+        (new_id, old_id, new_id),
     )
 
 
-def link_evidence(c: Connection, node_id, evidence_id) -> None:
+def link_evidence(c: Connection, node_id, evidence_id, quote: str | None = None) -> None:
+    """Connects a rule to the evidence it came from, with the exact source sentence in `quote`."""
     if evidence_id:
-        c.execute("insert into evidence_link (node_id, evidence_id) values (%s,%s) on conflict do nothing", (node_id, evidence_id))
+        c.execute(
+            """insert into evidence_link (node_id, evidence_id, project_id, quote)
+               select id, %s, project_id, %s from knowledge_node where id=%s on conflict do nothing""",
+            (evidence_id, quote, node_id),
+        )
 
 
 _LIST_SQL = """
@@ -92,13 +100,15 @@ def list_rules(c: Connection, project_id) -> list[dict]:
     return out
 
 
-def audit(c: Connection, project_id, kind: str, agent: str, request: str, *, note: str | None = None,
-          constraint_ref: str | None = None, approved: bool | None = None, api_key_id=None) -> None:
-    c.execute(
-        """insert into audit_event (project_id, kind, agent, request, note, constraint_ref, approved, api_key_id)
-           values (%s,%s,%s,%s,%s,%s,%s,%s)""",
-        (project_id, kind, agent, request, note, constraint_ref, approved, api_key_id),
-    )
+def log_check(c: Connection, project_id, *, event: str, prompt: str, api_key_id=None, agent: str | None = None, status: str = "ok",
+              retrieved_node_ids: list | None = None, llm_output: dict | None = None, timings_ms: dict | None = None) -> str:
+    """Every context request / prompt check writes one check_log row. Returns its id (a developer's answer links to it)."""
+    return c.execute(
+        """insert into check_log (project_id, api_key_id, agent, event, prompt, status, retrieved_node_ids, llm_output, timings_ms)
+           values (%s,%s,%s,%s,%s,%s,%s::uuid[],%s,%s) returning id""",
+        (project_id, api_key_id, agent[:100] if agent else None, event, prompt, status, retrieved_node_ids or None,
+         Jsonb(llm_output) if llm_output is not None else None, Jsonb(timings_ms) if timings_ms is not None else None),
+    ).fetchone()["id"]
 
 
 def touch_project(c: Connection, project_id) -> None:
