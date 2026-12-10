@@ -10,8 +10,10 @@ Swap-out plan: build the FastMCP server with the same three tools, each one call
 import json
 
 from fastapi import APIRouter, Depends, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import HTTPException
 
+from ..errors import err
 from ..security import require_api_key
 from ..services import agent_tools as T
 
@@ -25,6 +27,13 @@ def _tool(name, description, props, required, fn):
             "inputSchema": {"type": "object", "properties": props, "required": required}}
 
 
+def _bool(args: dict, name: str) -> bool:
+    """Only a real JSON boolean: bool("false") is True, which would log a refusal as an approval."""
+    if not isinstance(args[name], bool):
+        raise err(422, f"{name} must be true or false (a JSON boolean).")
+    return args[name]
+
+
 _S = {"type": "string"}
 TOOLS = {t["name"]: t for t in (
     _tool("axis_get_context", "Get the team's active rules that matter for a task. Call before starting work.",
@@ -36,7 +45,7 @@ TOOLS = {t["name"]: t for t in (
     _tool("axis_record_decision", "Record the developer's yes/no answer to a rule-conflict question.",
           {"constraint_ref": _S, "request": _S, "approved": {"type": "boolean"}, "check_id": _S},
           ["constraint_ref", "request", "approved"],
-          lambda key, a: T.record_decision(key, a["constraint_ref"], a["request"], bool(a["approved"]), a.get("agent"), "mcp", a.get("check_id"))),
+          lambda key, a: T.record_decision(key, a["constraint_ref"], a["request"], _bool(a, "approved"), a.get("agent"), "mcp", a.get("check_id"))),
 )}
 
 
@@ -83,5 +92,5 @@ async def mcp(request: Request, key: dict = Depends(require_api_key)):
         return _error(None, -32700, "Parse error")
     if not isinstance(body, dict):
         return _error(None, -32600, "Batch requests are not supported in the prototype.")
-    out = _handle(body, key)
+    out = await run_in_threadpool(_handle, body, key)  # tools block (database, embedding, LLM): keep them off the event loop
     return Response(status_code=202) if out is None else out

@@ -33,3 +33,6 @@ axis-agent-context/
 
 # Frontend lives in its own folder; not part of this repo
 Axis_Frontend-main/
+
+#demo
+fyp_demo-main/

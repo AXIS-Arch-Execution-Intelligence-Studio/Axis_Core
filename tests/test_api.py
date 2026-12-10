@@ -1,6 +1,7 @@
 """End to end: real Core (uvicorn) + real Postgres/pgvector, fake Supabase Auth / Gemini / Slack (tests/stubs.py).
 One ordered scenario - each test builds on the previous one, like a real user session."""
 import re
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -376,6 +377,44 @@ def test_mcp_prototype(api):
     assert rpc("nope").json()["error"]["code"] == -32601
     assert api.call("POST", "/mcp", key, json={"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code == 202
     assert api.call("POST", "/mcp", None, json={"jsonrpc": "2.0", "id": 1, "method": "ping"}).status_code == 401
+
+
+def test_mcp_rejects_non_boolean_approval(api):
+    """"false" as text is truthy in Python: it must be refused, not logged as an approval."""
+    from app.db import conn
+
+    def count():
+        with conn() as c:
+            return c.execute("select count(*) as n from hitl_decision where project_id=%s", (S["pid"],)).fetchone()["n"]
+
+    before = count()
+    for approved in ("false", "true", 0, 1, None):
+        r = api.call("POST", "/mcp", S["key"], json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "axis_record_decision", "arguments": {"constraint_ref": S["con_ref"], "request": "x", "approved": approved}}})
+        assert r.json()["result"]["isError"] is True, approved
+    assert count() == before
+
+
+def test_mcp_slow_tool_does_not_stall_the_server(api, monkeypatch):
+    from app.routers import mcp
+
+    started, release = threading.Event(), threading.Event()
+
+    def slow(key, args):
+        started.set()
+        release.wait(5)
+        return {}
+
+    monkeypatch.setitem(mcp.TOOLS["axis_check_request"], "fn", slow)
+    with ThreadPoolExecutor(1) as pool:
+        call = pool.submit(api.call, "POST", "/mcp", S["key"], json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "axis_check_request", "arguments": {"request": "x"}}})
+        assert started.wait(5)
+        try:
+            assert requests.get(api.base + "/health", timeout=2).status_code == 200
+        finally:
+            release.set()
+        assert call.result().status_code == 200
 
 
 def test_claude_hook_end_to_end(api):
